@@ -32,6 +32,14 @@ fn build_operator(builder: Dbfs) -> Result<Operator> {
 
 fn build_from_uri(token: &str) -> Result<Operator> {
     register_dbfs_service(OperatorRegistry::get());
+    Operator::from_uri((
+        "dbfs://adb-1234567890123456.78.azuredatabricks.net/root",
+        [("token", token)],
+    ))
+}
+
+fn build_from_iter(token: &str) -> Result<Operator> {
+    register_dbfs_service(OperatorRegistry::get());
     Operator::via_iter(
         DBFS_SCHEME,
         [
@@ -48,7 +56,9 @@ fn build_from_uri(token: &str) -> Result<Operator> {
 `register_dbfs_service` registers the `dbfs` scheme with `OperatorRegistry`.
 Registration is only needed for scheme-driven construction through
 `Operator::from_uri` or `Operator::via_iter`; direct construction through
-`Operator::new` does not require it.
+`Operator::new` does not require it. A `dbfs://` URI maps its authority to the
+`https://` endpoint and its path to the root; pass `token` as a query
+parameter or extra option.
 
 Services that send HTTP requests also require an HTTP transport in
 `OperationContext`. See the
