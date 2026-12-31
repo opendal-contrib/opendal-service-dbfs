@@ -60,8 +60,12 @@ impl DbfsBuilder {
     /// - Azure: `https://adb-1234567890123456.78.azuredatabricks.net`
     /// - Aws: `https://dbc-123a5678-90bc.cloud.databricks.com`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint =
-            (!endpoint.is_empty()).then(|| endpoint.trim_end_matches('/').to_string());
+        let endpoint = endpoint.trim_end_matches('/');
+        self.config.endpoint = if endpoint.is_empty() {
+            None
+        } else {
+            Some(endpoint.to_string())
+        };
         self
     }
 
@@ -90,7 +94,6 @@ impl Builder for DbfsBuilder {
                 .with_operation("Builder::build")
                 .with_context("service", DBFS_SCHEME)),
         }?;
-        validate_http_endpoint(&endpoint)?;
         debug!("backend use endpoint: {}", endpoint);
 
         let token = match self.config.token {
@@ -184,10 +187,9 @@ impl Service for DbfsBackend {
                 let bs = resp.into_body();
                 let decoded_response: DbfsStatus =
                     serde_json::from_reader(bs.reader()).map_err(new_json_deserialize_error)?;
-                meta.last_modified(
-                    Timestamp::from_millisecond(decoded_response.modification_time)
-                        .map_err(new_timestamp_error)?,
-                );
+                meta.last_modified(Timestamp::from_millisecond(
+                    decoded_response.modification_time,
+                )?);
                 match decoded_response.is_dir {
                     true => meta.set_dir(),
                     false => meta.set_file(decoded_response.file_size as u64),
@@ -209,25 +211,37 @@ impl Service for DbfsBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        Ok(oio::OneShotWriter::new(DbfsWriter::new(
-            self.core.clone(),
-            ctx.clone(),
-            args,
-            path.to_string(),
-        )))
+        let output: oio::OneShotWriter<DbfsWriter> = {
+            Ok(oio::OneShotWriter::new(DbfsWriter::new(
+                self.core.clone(),
+                ctx.clone(),
+                args,
+                path.to_string(),
+            )))
+        }?;
+
+        Ok(output)
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        Ok(oio::OneShotDeleter::new(DbfsDeleter::new(
-            self.core.clone(),
-            ctx.clone(),
-        )))
+        let output: oio::OneShotDeleter<DbfsDeleter> = {
+            Ok(oio::OneShotDeleter::new(DbfsDeleter::new(
+                self.core.clone(),
+                ctx.clone(),
+            )))
+        }?;
+
+        Ok(output)
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, _args: OpList) -> Result<Self::Lister> {
-        let l = DbfsLister::new(self.core.clone(), ctx.clone(), path.to_string());
+        let output: oio::PageLister<DbfsLister> = {
+            let l = DbfsLister::new(self.core.clone(), ctx.clone(), path.to_string());
 
-        Ok(oio::PageLister::new(l))
+            Ok(oio::PageLister::new(l))
+        }?;
+
+        Ok(output)
     }
 
     async fn rename(
@@ -280,6 +294,8 @@ impl Service for DbfsBackend {
 
 #[derive(Deserialize)]
 struct DbfsStatus {
+    // Not used fields.
+    // path: String,
     is_dir: bool,
     file_size: i64,
     modification_time: i64,

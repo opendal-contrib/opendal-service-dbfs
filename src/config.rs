@@ -17,7 +17,6 @@
 
 use std::fmt::Debug;
 
-use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -25,7 +24,6 @@ use super::backend::DbfsBuilder;
 
 /// [Dbfs](https://docs.databricks.com/api/azure/workspace/dbfs)'s REST API support.
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct DbfsConfig {
     /// The root for dbfs.
     pub root: Option<String>,
@@ -39,7 +37,7 @@ impl Debug for DbfsConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DbfsConfig")
             .field("root", &self.root)
-            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
+            .field("endpoint", &self.endpoint)
             .finish_non_exhaustive()
     }
 }

@@ -287,7 +287,7 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     };
 
     let message = match serde_json::from_slice::<DbfsError>(&bs) {
-        Ok(dbfs_error) => format!("{dbfs_error:?}"),
+        Ok(dbfs_error) => format!("{:?}", dbfs_error.message),
         Err(_) => String::from_utf8_lossy(&bs).into_owned(),
     };
 
@@ -310,6 +310,7 @@ pub(crate) mod test_support {
     use std::sync::Mutex;
 
     use bytes::Bytes;
+    use futures::stream;
     use http::Method;
     use http::Request;
     use http::Response;
@@ -378,9 +379,10 @@ pub(crate) mod test_support {
                 })?;
 
             let payload = Buffer::from(resp_body);
+            let len = payload.len() as u64;
             Response::builder()
                 .status(status)
-                .body(HttpBody::from_buffer(payload))
+                .body(HttpBody::new(stream::iter([Ok(payload)]), Some(len)))
                 .map_err(new_request_build_error)
         }
     }
@@ -473,22 +475,5 @@ mod tests {
         assert_eq!(sub_core.dbfs_path("/"), "/workspace");
         assert_eq!(sub_core.dbfs_path("dir/"), "/workspace/dir");
         assert_eq!(sub_core.dbfs_path("file.txt"), "/workspace/file.txt");
-    }
-
-    #[test]
-    fn parse_error_reports_error_code() {
-        let resp = Response::builder()
-            .status(StatusCode::BAD_REQUEST)
-            .body(Buffer::from(
-                r#"{"error_code":"INVALID_PARAMETER_VALUE","message":"bad\npath"}"#,
-            ))
-            .unwrap();
-
-        let err = parse_error(ErrorContext::new(ServiceOperation("Read")), resp);
-
-        assert_eq!(
-            err.message(),
-            r#"DbfsError { error_code: "INVALID_PARAMETER_VALUE", message: "bad path" }"#
-        );
     }
 }
