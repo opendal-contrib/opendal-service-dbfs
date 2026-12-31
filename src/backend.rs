@@ -306,6 +306,8 @@ mod tests {
     use std::time::Duration;
 
     use http::Method;
+    use opendal_core::raw::oio::List as _;
+    use opendal_core::raw::oio::Write as _;
     use serde_json::Value;
 
     use super::*;
@@ -485,6 +487,96 @@ mod tests {
             assert_eq!(
                 reqs[1].uri,
                 "https://example.databricks.com/api/2.0/dbfs/mkdirs"
+            );
+        })
+        .await
+        .expect("test timed out");
+    }
+
+    #[tokio::test]
+    async fn write_put_uses_rooted_path_base64_payload_and_overwrite() {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            let transport = RecordingTransport::new([(StatusCode::OK, "{}")]);
+            let ctx = transport.context();
+
+            let backend = DbfsBuilder::default()
+                .endpoint("https://example.databricks.com")
+                .token("tok")
+                .root("/root")
+                .build()
+                .unwrap();
+
+            let mut writer = backend
+                .write(&ctx, "dir/data.bin", OpWrite::default())
+                .unwrap();
+            writer
+                .write(Buffer::from(&b"\x00\x01dbfs\xff"[..]))
+                .await
+                .unwrap();
+            writer.close().await.unwrap();
+
+            let reqs = transport.requests();
+            assert_eq!(reqs.len(), 1);
+            assert_eq!(reqs[0].method, Method::POST);
+            assert_eq!(
+                reqs[0].uri,
+                "https://example.databricks.com/api/2.0/dbfs/put"
+            );
+            let put_body: Value = serde_json::from_slice(&reqs[0].body).unwrap();
+            assert_eq!(put_body["path"], "/root/dir/data.bin");
+            assert_eq!(put_body["contents"], "AAFkYmZz/w==");
+            assert_eq!(put_body["overwrite"], true);
+        })
+        .await
+        .expect("test timed out");
+    }
+
+    #[tokio::test]
+    async fn list_decodes_file_and_directory_entries() {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            let transport = RecordingTransport::new([(
+                StatusCode::OK,
+                r#"{"files":[
+                    {"path":"/root/dir/file.txt","is_dir":false,"file_size":42,"modification_time":1700000000123},
+                    {"path":"/root/dir/sub","is_dir":true,"file_size":0,"modification_time":1700000000456}
+                ]}"#,
+            )]);
+            let ctx = transport.context();
+
+            let backend = DbfsBuilder::default()
+                .endpoint("https://example.databricks.com")
+                .token("tok")
+                .root("/root")
+                .build()
+                .unwrap();
+
+            let mut lister = backend.list(&ctx, "dir/", OpList::default()).unwrap();
+            let mut entries = Vec::new();
+            while let Some(entry) = lister.next().await.unwrap() {
+                entries.push(entry);
+            }
+
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].path(), "dir/file.txt");
+            assert_eq!(entries[0].mode(), EntryMode::FILE);
+            assert_eq!(entries[0].metadata().content_length(), 42);
+            assert_eq!(
+                entries[0].metadata().last_modified(),
+                Some(Timestamp::from_millisecond(1700000000123).unwrap())
+            );
+            assert_eq!(entries[1].path(), "dir/sub/");
+            assert_eq!(entries[1].mode(), EntryMode::DIR);
+            assert_eq!(
+                entries[1].metadata().last_modified(),
+                Some(Timestamp::from_millisecond(1700000000456).unwrap())
+            );
+
+            let reqs = transport.requests();
+            assert_eq!(reqs.len(), 1);
+            assert_eq!(reqs[0].method, Method::GET);
+            assert_eq!(
+                reqs[0].uri,
+                "https://example.databricks.com/api/2.0/dbfs/list?path=/root/dir"
             );
         })
         .await
